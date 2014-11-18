@@ -176,4 +176,4 @@ Classes are mangled by hashing the package name and class name.
 Methods are mangled by hashing the method name and signature.
 
 ### Field Names
-Fields are mangled by hashing the field name.
+Field names are mangled by escaping invalid identifier characters and making sure they don't conflict with JS identifiers like `toString`, `class`, etc.
