@@ -1,0 +1,179 @@
+*This document describes the interaction between the J2ME compiler and the rest of the runtime system. NOTE: This is NOT how things are currently happening.*
+
+## Object Model
+
+Java class inheritance is modeled using JavaScript prototype chains. This gives us virtual dispatch for free and also lets us benefit from many of the optimizations in the JS engine that are tuned to common JS code patterns.
+
+Consider the following class hierarchy:
+
+```java
+class A {
+  static {
+    // static initializer
+  }
+  static void foo(int x) {
+    // ...
+  }
+  void bar(int x) {
+    // ...
+  }
+}
+
+class B extends A {
+  void bar(int x) {
+    // ...
+  }
+}
+```
+This is mapped to JavaScript as:
+
+```javascript
+
+function AClass() {
+}
+AClass.prototype.class = AClass;
+AClass.foo = function () { ... };
+AClass.prototype.bar = function () { ... };
+
+function BClass() {
+}
+BClass.prototype.class = BClass;
+BClass.prototype = Object.create(AClass.prototype, null);
+BClass.prototype.bar = function () { ... };
+```
+
+## Class Initialization
+
+The following Java function:
+```java
+void main() {
+  A a = new A();
+  a.bar(1);
+}
+```
+
+is compiled to:
+```javascript
+function main($) {
+  var a = new A();
+  a.bar($, 1);
+}
+```
+
+The compiler simply emits a reference to the `A` class. However, the class may not have been initialized at this point. To handle this, we install a getter on the global object that lazily initializes class `A`.
+
+```javascript
+function makeClassInitializer(object, name, klass) {
+  Object.defineProperty(object, name, { 
+    get: function () {
+      klass.initializeClass();
+      Object.defineProperty(global, name, { 
+   	value: klass,
+        configurable: false,
+        enumerable: false
+      });
+      return klass;
+    },
+    configurable: true,
+    enumerable: false
+  });
+}
+
+makeClassInitializer(global, "A", AClass);
+makeClassInitializer(global, "B", BClass);
+```
+
+When `A` is first accessed, the getter will trigger class initialization and will patch the `A` property on the global object for future accesses. Calling the getter is a one-time cost (while running in the JS interpreter), and subsequent references to `A` (while running in the JS JIT) should be optimized well.
+
+The compiler notifies the runtime system about the symbols that it needs. The runtime system needs to make these available on the global object in case they are ever accessed.
+
+## Calling Convention
+All compiled functions have a reference to the runtime context `$`. This is threaded through all the methods that the compiler generates. Virtual methods can access the receiver using `this`. 
+
+### Devirtualization
+If the receiver is already initialized, the compiler can sometimes emit direct calls to virtual or static methods. So: instead of `A.foo($, 3)` the compiler emits `A_foo($, 3)`. This saves one property lookup, but the method needs to be available on the global object. The compiler notifies the runtime of which methods need to be available on the global object.
+
+## Exceptions
+Common exceptions like the `NullPointerExceptions` exception doesn't need to be explicitly checked. These kinds of checks are very common in Java and checking for them explicitly would be quite expensive. Instead, we simply ignore the checks and let the JS engine throw.
+
+```javascript
+var a = null;
+a.foo();
+```
+
+This triggers a exception that is caught by the interpreter somewhere up the call stack. The interpreter translates the JS exception into a proper `NullPointerExceptions` Java exception and re-throws or handles it. Check casts, array bounds, etc. need explicit checks.
+
+## Type Checks
+
+### Class Type Checks
+Class type checks are emitted as calls to two runtime methods: `classCheckCast(o, C)` and `classInstanceOf(o, C)`. These are implemented efficiently using a display table. Each class holds a table of its base classes and its depth in the class hierarchy. This table is created during class loading. The subtype check becomes a lookup in this table:
+
+```javascript
+function classInstanceOf(o, C) {
+  var c = o.class;
+  var i = c.depth - C.depth;
+  if (i < 0) {
+    return false;
+  }
+  return c.baseClasses[i] === C;
+}
+```
+
+See [Fast Subtype Checking in the Hotspot JVM](http://www.google.com/url?sa=t&rct=j&q=&esrc=s&source=web&cd=3&cad=rja&uact=8&ved=0CC8QFjAC&url=http%3A%2F%2Fwww.researchgate.net%2Fprofile%2FCliff_Click%2Fpublication%2F221552851_Fast_subtype_checking_in_the_HotSpot_JVM%2Flinks%2F0a85e5384ab016d06e000000&ei=WdZqVPDfNsLciQK_lYCICQ&usg=AFQjCNFUoXPhEj0SlJ9Ho17jXPqQf1IsDQ&sig2=RkA49Ba78Pz_Q_g3KUsAqw&bvm=bv.79908130,d.cGE) for details.
+
+### Interface Type Checks
+Interface type checks are emitted as calls to two runtime methods: `interfaceCheckCast(o, C)` and `interfaceInstanceOf(o, C)`. These require linear scans and are considerably slower.
+Whether the type check is for an interface or class is known at compile time.
+
+## Yielding
+The J2ME runtime supports multi-threading. This means that a thread may need to yield to another thread. Suspending and resuming threads is easy for the interpreter since it has full control of the stack, but more difficult for the compiler.
+
+Methods that can potentially yield need to be annotated as such. The compiler performs a call graph analysis to determine what call sites yield and then for each such call site it emits code that saves the state of the current frame following the call site. Consider the following function that calls a method `y` that yields.
+
+```java
+int x() {
+  int a = 1;
+  int b = 2 + y(); 
+  int c = 3;
+  return a + b + c;
+}
+```
+
+Method `x` is compiled as:
+```javascript
+function x($) {
+  var t = y($); 
+  if (isYielding) {
+    $.pushFrame([1, 0, 0], [2], 7); // pushFrame(<locals>, <stack>, bytecodePosition);
+    return;
+  }
+  return t + 6;
+}
+```
+
+The state of the Java frame at the `y` call site (bytecode position 7) is locals = `[1, 0, 0]`, stack = `[2]`.
+
+```javascript
+function y($) {
+  if (...) {
+    isYielding = true; // Yield
+    return;
+  }
+}
+```
+
+If `y` yields by setting the global flag `isYielding` to `true` then the code following the call to `y` saves its frame by calling `$.pushFrame` and returns. This unwinds the stack of compiled methods all the way up to an interpreter frame where a proper interpreter call stack can be built and saved. This is possible because the compiler keeps a mapping of live values at each call yielding call site. 
+
+Yielding code is expensive, thus it's important that we only insert it when we really need to.
+
+## Name Mangling
+The compiler uses name mangling scheme uniquely encode references to class names, fields and methods. Names are hashed to 32-bit numbers and then encoded using variable encoding of the following 64 chars: `ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789$_`, a combination of which happen to be valid identifier names.
+
+### Class Names
+Classes are mangled by hashing the package name and class name.
+
+### Method Names
+Methods are mangled by hashing the method name and signature.
+
+### Field Names
+Fields are mangled by hashing the field name.
