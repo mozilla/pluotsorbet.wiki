@@ -177,3 +177,17 @@ Methods are mangled by hashing the method name and signature.
 
 ### Field Names
 Field names are mangled by escaping invalid identifier characters and making sure they don't conflict with JS identifiers like `toString`, `class`, etc.
+
+# Compiling Class Files
+
+To compile methods, use the `shell.js` script in `opt/build/`. The command syntax is:
+
+```js opt/build/shell.js -cp [jar-file, ...] [-d] [-r] [-f]```
+
+-  `-d`: Include debug Information, comments usually.
+-  `-r`: Enable release mode, no compile time assertions.
+-  `-f`: Regexp class filter, `.*` by default.
+
+```
+js opt/build/shell.js -cp java/classes.jar tests/tests.jar -d -r -f "SimpleClass" 
+```
