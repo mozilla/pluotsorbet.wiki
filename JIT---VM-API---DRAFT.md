@@ -191,3 +191,75 @@ To compile methods, use the `shell.js` script in `opt/build/`. The command synta
 ```
 js opt/build/shell.js -cp java/classes.jar tests/tests.jar -d -r -f "SimpleClass" 
 ```
+
+## Compiler Output
+
+The compiler emits all compiled code into one large object literal. This is to avoid having to execute anything when loading the code.
+
+```javascript
+// asteroids/Rocket.class
+var CC = {
+  // Mangled class name.
+  GBSB3n4: {
+    // Class instance initializer. Every field is initialized to its default value.
+    initializer: function() {
+      // java/lang/Object
+      // asteroids/Mobile
+      this.cos = null;
+      this.sin = null;
+      this.ratioNum = 0;
+      this.ratioDenom = 0;
+      this.width = 0;
+      this.height = 0;
+      this.x = 0;
+      this.y = 0;
+      this.vx = 0;
+      this.vy = 0;
+      this._x = 0;
+      this._y = 0;
+      this.xold = 0;
+      this.yold = 0;
+      // asteroids/Rocket
+      this.angle = 0;
+      this.rockets = null;
+      this._rangex = 0;
+      this._rangey = 0;
+    },
+    // Class methods, both instance and static.
+    methods: {
+      // <init>
+      GB3WxVw: function anonymous($) {
+        var v5;
+        v5 = Fcbw4W.prototype.GB3WxVw.call(this, $);
+        return undefined;
+      },
+      // init
+      G$mAgYt: function anonymous($, b, c, d, e, f) {
+        var v10, v14, v15, v20, v21, v25, v28, v31, v34;
+        v10 = this.G_JPrzS($, b, c);
+        v14 = Fcbw4W.cos;
+        v15 = v14[d];
+        v20 = Fcbw4W.sin;
+        v21 = v20[d];
+        v25 = this.GB0Fahg($, (v15 << 4) + e | 0, (v21 << 4) + f | 0);
+        v28 = this.angle = d;
+        v31 = this._rangex = 0;
+        v34 = this._rangey = 0;
+        return undefined;
+      }
+      // ... methods
+    }
+  }
+  // ... classes
+}
+```
+
+Minified, this looks like:
+
+```javascript
+var CC = {GBSB3n4:{initializer:function() { this.sin = this.cos = null; this.angle = this.yold = this.xold = this._y =
+this._x = this.vy = this.vx = this.y = this.x = this.height = this.width = this.ratioDenom = this.ratioNum = 0;
+this.rockets = null; this._rangey = this._rangex = 0; }, methods:{GB3WxVw:function(a) {
+Fcbw4W.prototype.GB3WxVw.call(this, a); }, G$mAgYt:function(a, c, d, b, e, f) { this.G_JPrzS(a, c, d); this.GB0Fahg(a,
+(Fcbw4W.cos[b] << 4) + e | 0, (Fcbw4W.sin[b] << 4) + f | 0); this.angle = b; this._rangey = this._rangex = 0; }}}};
+```
