@@ -8,18 +8,22 @@ Consider the following class hierarchy:
 
 ```java
 class A {
+  static int baz = 1;
   static {
     // static initializer
   }
   static void foo(int x) {
     // ...
   }
+  int car = 2;
   void bar(int x) {
     // ...
   }
+
 }
 
 class B extends A {
+  static int cat;
   void bar(int x) {
     // ...
   }
@@ -29,17 +33,25 @@ This is mapped to JavaScript as:
 
 ```javascript
 
-function AClass() {
+function A() {
+  this.car = 0;
 }
-AClass.prototype.class = AClass;
-AClass.foo = function () { ... };
-AClass.prototype.bar = function () { ... };
+A.prototype.class = A;
+A.foo = function () { ... };
+A.prototype.bar = function () { ... };
+A.staticConstructor = function () { this.baz = 1; };
+A.initialize = function () {
+  var a = A.bind(null); // The returned function can be used as a constructor and also to hold static fields. 
+  A.staticConstructor.call(a);
+  return a;
+}
 
-function BClass() {
+function B() {
+  this.car = 0;
 }
-BClass.prototype.class = BClass;
-BClass.prototype = Object.create(AClass.prototype, null);
-BClass.prototype.bar = function () { ... };
+B.prototype.class = B;
+B.prototype = Object.create(A.prototype, null);
+B.prototype.bar = function () { ... };
 ```
 
 ## Class Initialization
@@ -49,49 +61,53 @@ The following Java function:
 void main() {
   A a = new A();
   a.bar(1);
+  A.baz = 3;
+  B b = new b();
+  B.cat = 5;
 }
 ```
 
 is compiled to:
 ```javascript
-function main($) {
-  var a = new A();
-  a.bar($, 1);
+function main() {
+  var a = new $.A(); // Causes class initialization.
+  a.init(); // Call default constructor.
+  a.bar(1);
+  $.A.baz = 3;
+  var b = new $.B(); // Does not call class initialization.
+  $.B.cat = 5;
 }
 ```
-
-The compiler simply emits a reference to the `A` class. However, the class may not have been initialized at this point. To handle this, we install a getter on the global object that lazily initializes class `A`.
+## Creating Isolates
 
 ```javascript
-function makeClassInitializer(object, name, klass) {
-  Object.defineProperty(object, name, { 
-    get: function () {
-      klass.initializeClass();
-      Object.defineProperty(global, name, { 
-   	value: klass,
-        configurable: false,
-        enumerable: false
-      });
-      return klass;
-    },
-    configurable: true,
-    enumerable: false
-  });
+global: {
+  $: Current Isolate
 }
 
-makeClassInitializer(global, "A", AClass);
-makeClassInitializer(global, "B", BClass);
+// All classes are installed as getters on this object.
+isolatePrototype: {
+  get A {
+    this.A <= A.initialize(this);
+  }
+}
+
+$ = Object.create(isolatePrototype); // Creates a new Isolate whose prototype points to the isolate prototype.
 ```
 
-When `A` is first accessed, the getter will trigger class initialization and will patch the `A` property on the global object for future accesses. Calling the getter is a one-time cost (while running in the JS interpreter), and subsequent references to `A` (while running in the JS JIT) should be optimized well.
+When first accessing `A` on an isolate `$` (`$.A`), the getter in the isolate prototype runs and creates a new initialized class object on the current isolate. Subsequent accesses to `$.A` read the isolate class object.
 
+## Compiler Feedback - TODO
 The compiler notifies the runtime system about the symbols that it needs. The runtime system needs to make these available on the global object in case they are ever accessed.
 
 ## Calling Convention
-All compiled functions have a reference to the runtime context `$`. This is threaded through all the methods that the compiler generates. Virtual methods can access the receiver using `this`. 
+The current isolate is available in a global property named `$`. Virtual methods can access the receiver using `this`. 
 
 ### Devirtualization
-If the receiver is already initialized, the compiler can sometimes emit direct calls to virtual or static methods. So: instead of `A.foo($, 3)` the compiler emits `A_foo($, 3)`. This saves one property lookup, but the method needs to be available on the global object. The compiler notifies the runtime of which methods need to be available on the global object.
+If the receiver is already initialized, the compiler can sometimes emit direct calls to virtual or static methods. So: instead of `A.foo(3)` the compiler emits `A_foo(3)`. This saves one property lookup, but the method needs to be available on the global object. The compiler notifies the runtime of which methods need to be available on the global object.
+
+## Field Access
+Instance fields are looked up on the object directly: `a.car`. Static fields are looked up on the class isolate object: `$.A`.
 
 ## Exceptions
 Common exceptions like the `NullPointerExceptions` exception doesn't need to be explicitly checked. These kinds of checks are very common in Java and checking for them explicitly would be quite expensive. Instead, we simply ignore the checks and let the JS engine throw.
@@ -141,8 +157,8 @@ int x() {
 
 Method `x` is compiled as:
 ```javascript
-function x($) {
-  var t = y($); 
+function x() {
+  var t = y(); 
   if (isYielding) {
     $.pushFrame([1, 0, 0], [2], 7); // pushFrame(<locals>, <stack>, bytecodePosition);
     return;
@@ -154,7 +170,7 @@ function x($) {
 The state of the Java frame at the `y` call site (bytecode position 7) is locals = `[1, 0, 0]`, stack = `[2]`.
 
 ```javascript
-function y($) {
+function y() {
   if (...) {
     isYielding = true; // Yield
     return;
@@ -170,7 +186,7 @@ Yielding code is expensive, thus it's important that we only insert it when we r
 The compiler uses name mangling scheme uniquely encode references to class names, fields and methods. Names are hashed to 32-bit numbers and then encoded using variable encoding of the following 64 chars: `ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789$_`, a combination of which happen to be valid identifier names.
 
 ### Class Names
-Classes are mangled by hashing the package name and class name.
+Classes are mangled by hashing the package name and class name. 
 
 ### Method Names
 Methods are mangled by hashing the method name and signature.
