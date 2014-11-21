@@ -64,7 +64,7 @@ Every object has a reference to its class, and we store this on `A.prototype`. T
 A.prototype.class = A;
 ```
 
-Static fields are stored in the `A.$` object. This is needed since we need to have per isolate static state.
+Static fields are stored in the `A.$` object. This is required since we must have per isolate static state.
 
 Declaring `B` to derive from `A` is straight forward:
 
