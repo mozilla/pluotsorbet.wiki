@@ -9,105 +9,77 @@ Consider the following class hierarchy:
 ```java
 class A {
   static int baz = 1;
-  static {
-    // static initializer
-  }
-  static void foo(int x) {
-    // ...
-  }
+  static void foo(int x) {}
   int car = 2;
-  void bar(int x) {
-    // ...
-  }
-
+  void bar(int x) {}
 }
 
 class B extends A {
   static int cat;
-  void bar(int x) {
-    // ...
-  }
+  void bar(int x) {}
 }
 ```
-This is mapped to JavaScript as:
+
+Class `A` is mapped to JavaScript as a constructor function that initializes all class instance fields to their default values. All instance fields of the class as well as any of the instance fields of its base class live on the object itself and are initialized by one single constructor function.
 
 ```javascript
-
 function A() {
   this.car = 0;
 }
-A.prototype.class = A;
-A.foo = function () { ... };
-A.prototype.bar = function () { ... };
-A.staticConstructor = function () { this.baz = 1; };
-A.initialize = function () {
-  var a = A.bind(null); // The returned function can be used as a constructor and also to hold static fields. 
-  A.staticConstructor.call(a);
-  return a;
-}
+```
 
+There is only one `A` function object, shared across all isolates. If you want an isolate specific version of the `A` class, you'll need to use `A.$`. Accessing the class via `A.$` also guards against class initialization. 
+
+```
+Object.defineProperty(A, "$", {
+  get: function () {
+    if (!$.A) {
+      $.A = A.bind(null); // Create a new isolate class that can also be used as a constructor.
+      A.staticConstructor.call($.A); // Call the constructor.
+    }
+    return $.A;
+  }
+});
+```
+The `$` property is a getter. A global property `$` holds a reference to the current isolate (or runtime). Since JavaScript doesn't have proper threads and only one thread can execute at any one time, we can get away with keeping the current isolate in the global `$` property.
+
+Static class methods are stored in the global object, using a mangled name that is derived from the class name, method name, and method signature. This guarantees no name collisions:
+```
+var A_foo = function () { ... };
+```
+
+Instance functions are stored in the `A.prototype` object.
+```
+A.prototype.bar = function () { ... };
+```
+
+The class static constructor is stored in `A.staticConstructor`
+```
+A.staticConstructor = function () { this.baz = 1; };
+```
+
+Every object has a reference to its class, and we store this on `A.prototype`. This gives you the shared class object, not the isolate class object. If the latter is needed, we emit `A.$.class`. Usually, we only care about the shared class object and this use case is fast.
+
+```
+A.prototype.class = A;
+```
+
+Static fields are stored in the `A.$` object. This is needed since we need to have per isolate static state.
+
+Declaring `B` to derive from `A` is straight forward:
+
+```
 function B() {
   this.car = 0;
 }
-B.prototype.class = B;
 B.prototype = Object.create(A.prototype, null);
+B.prototype.class = B;
 B.prototype.bar = function () { ... };
 ```
-
-## Class Initialization
-
-The following Java function:
-```java
-void main() {
-  A a = new A();
-  a.bar(1);
-  A.baz = 3;
-  B b = new b();
-  B.cat = 5;
-}
-```
-
-is compiled to:
-```javascript
-function main() {
-  var a = new $.A(); // Causes class initialization.
-  a.init(); // Call default constructor.
-  a.bar(1);
-  $.A.baz = 3;
-  var b = new $.B(); // Does not call class initialization.
-  $.B.cat = 5;
-}
-```
-## Creating Isolates
-
-```javascript
-global: {
-  $: Current Isolate
-}
-
-// All classes are installed as getters on this object.
-isolatePrototype: {
-  get A {
-    this.A <= A.initialize(this);
-  }
-}
-
-$ = Object.create(isolatePrototype); // Creates a new Isolate whose prototype points to the isolate prototype.
-```
-
-When first accessing `A` on an isolate `$` (`$.A`), the getter in the isolate prototype runs and creates a new initialized class object on the current isolate. Subsequent accesses to `$.A` read the isolate class object.
 
 ## Compiler Feedback - TODO
 The compiler notifies the runtime system about the symbols that it needs. The runtime system needs to make these available on the global object in case they are ever accessed.
 
-## Calling Convention
-The current isolate is available in a global property named `$`. Virtual methods can access the receiver using `this`. 
-
-### Devirtualization
-If the receiver is already initialized, the compiler can sometimes emit direct calls to virtual or static methods. So: instead of `A.foo(3)` the compiler emits `A_foo(3)`. This saves one property lookup, but the method needs to be available on the global object. The compiler notifies the runtime of which methods need to be available on the global object.
-
-## Field Access
-Instance fields are looked up on the object directly: `a.car`. Static fields are looked up on the class isolate object: `$.A`.
 
 ## Exceptions
 Common exceptions like the `NullPointerExceptions` exception doesn't need to be explicitly checked. These kinds of checks are very common in Java and checking for them explicitly would be quite expensive. Instead, we simply ignore the checks and let the JS engine throw.
@@ -206,76 +178,4 @@ To compile methods, use the `shell.js` script in `opt/build/`. The command synta
 
 ```
 js opt/build/shell.js -cp java/classes.jar tests/tests.jar -d -r -f "SimpleClass" 
-```
-
-## Compiler Output
-
-The compiler emits all compiled code into one large object literal. This is to avoid having to execute anything when loading the code.
-
-```javascript
-// asteroids/Rocket.class
-var CC = {
-  // Mangled class name.
-  GBSB3n4: {
-    // Class instance initializer. Every field is initialized to its default value.
-    initializer: function() {
-      // java/lang/Object
-      // asteroids/Mobile
-      this.cos = null;
-      this.sin = null;
-      this.ratioNum = 0;
-      this.ratioDenom = 0;
-      this.width = 0;
-      this.height = 0;
-      this.x = 0;
-      this.y = 0;
-      this.vx = 0;
-      this.vy = 0;
-      this._x = 0;
-      this._y = 0;
-      this.xold = 0;
-      this.yold = 0;
-      // asteroids/Rocket
-      this.angle = 0;
-      this.rockets = null;
-      this._rangex = 0;
-      this._rangey = 0;
-    },
-    // Class methods, both instance and static.
-    methods: {
-      // <init>
-      GB3WxVw: function anonymous($) {
-        var v5;
-        v5 = Fcbw4W.prototype.GB3WxVw.call(this, $);
-        return undefined;
-      },
-      // init
-      G$mAgYt: function anonymous($, b, c, d, e, f) {
-        var v10, v14, v15, v20, v21, v25, v28, v31, v34;
-        v10 = this.G_JPrzS($, b, c);
-        v14 = Fcbw4W.cos;
-        v15 = v14[d];
-        v20 = Fcbw4W.sin;
-        v21 = v20[d];
-        v25 = this.GB0Fahg($, (v15 << 4) + e | 0, (v21 << 4) + f | 0);
-        v28 = this.angle = d;
-        v31 = this._rangex = 0;
-        v34 = this._rangey = 0;
-        return undefined;
-      }
-      // ... methods
-    }
-  }
-  // ... classes
-}
-```
-
-Minified, this looks like:
-
-```javascript
-var CC = {GBSB3n4:{initializer:function() { this.sin = this.cos = null; this.angle = this.yold = this.xold = this._y =
-this._x = this.vy = this.vx = this.y = this.x = this.height = this.width = this.ratioDenom = this.ratioNum = 0;
-this.rockets = null; this._rangey = this._rangex = 0; }, methods:{GB3WxVw:function(a) {
-Fcbw4W.prototype.GB3WxVw.call(this, a); }, G$mAgYt:function(a, c, d, b, e, f) { this.G_JPrzS(a, c, d); this.GB0Fahg(a,
-(Fcbw4W.cos[b] << 4) + e | 0, (Fcbw4W.sin[b] << 4) + f | 0); this.angle = b; this._rangey = this._rangex = 0; }}}};
 ```
