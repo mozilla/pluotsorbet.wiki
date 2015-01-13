@@ -14,7 +14,7 @@ function $java_lang_Object() {
 
 The above code snippet is Java's `java/lang/Object` constructor and the Klass object itself. To create instances of the Java object class one would have to write:
 
-```
+```javascript
 var o = new $java_lang_Object();
 ```
 
