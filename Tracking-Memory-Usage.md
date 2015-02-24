@@ -9,7 +9,8 @@ To simulate what would happen in a low-memory situation you can `adb shell kill 
 
 Get an overview of b2g application memory usage
 ===============================================
-`adb shell b2g-procrank`
+`adb shell b2g-procrank` (2.x? eng build?)
+`adb shell b2g-ps` (1.x? non-eng build?)
 
 Note there are quite a few apps, some of which can get nuked when we need more memory (Homescreen, keyboard, preallocated, usage, etc). The most useful field for your app is probably `USS`.
 
