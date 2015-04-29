@@ -10,9 +10,31 @@
   - If you don't already have a local checkout of the B2G repo, go ahead and get one:  
 ```git clone https://github.com/mozilla-b2g/B2G.git```
   - Attach device, verify you can see it: `adb devices`
-  - Get pid of app you want to profile: `adb shell b2g-ps`
+  - Get pid of app you want to profile: `adb shell b2g-ps`  
     *Note* for startup profiling you want the pid of the `Preallocated` process
-  - Oh you want useful C++ stack traces? You're going to need a [local build](https://developer.mozilla.org/en-US/Firefox_OS/Building) for that
+
+#### Building B2G and installing
+_Unfortunately I think this is necessary, it's definitely necessary for useful c++ stacks. I apologize now._
+
+Full details: [Building FxOS](https://developer.mozilla.org/en-US/Firefox_OS/Building)
+
+wiki wiki details for a Flame:
+
+1. Do a full image flash of the release you want to test
+2. Make sure your device is plugged in
+3. Sync up, config, and build:  
+```
+cd $B2G_ROOT
+git pull
+echo "MOZ_PROFILING=1" >> .userconfig
+# If you want to build an existing release:
+# BRANCH=v2.1 ./config.sh flame-kk
+# -otherwise-
+# if you want to build the latest and greatest:
+./config.sh flame-kk
+./build.sh gecko && ./build.sh gaia
+./flash.sh gecko && ./flash.sh gaia
+```
 
 ### Starting profiling
 ```
