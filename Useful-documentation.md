@@ -1,0 +1,1 @@
+* **Introduction to Nokia Asha software platform 1.0** (www.slideshare.net/nokia-developer/introduction-to-nokia-asha-software-platform-10) - Includes an overview of some of the Nokia Asha APIs.
